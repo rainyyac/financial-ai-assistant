@@ -1,0 +1,28 @@
+.env
+.env.local
+.env.*.local
+venv/
+env/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+#Data
+*.pkl
+*.faiss
+*.sqlite3
+data/
+test/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# VS Code
+.vscode/
+.idea/
+*.swp
+*.swo
