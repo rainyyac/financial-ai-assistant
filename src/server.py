@@ -5,13 +5,13 @@ This module initializes the web application, configures CORS settings,
 and provides an endpoint for processing user queries through the
 FinancialAssistant service.
 """
-
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from pydantic import BaseModel
 from typing import List, Dict, Optional
 from fastapi.middleware.cors import CORSMiddleware
 from src.services.assistant import FinancialAssistant
+from fastapi.responses import StreamingResponse, JSONResponse
 
 load_dotenv()
 app = FastAPI()
@@ -42,7 +42,7 @@ class ChatRequest(BaseModel):
     chat_history: Optional[List[Dict[str,str]]] = []
 
 @app.post("/api/chat")
-async def chat_endpoint(request: ChatRequest):
+def chat_endpoint(request: ChatRequest):
     """
     Processes a chat request and returns the assistant's response.
 
@@ -62,11 +62,13 @@ async def chat_endpoint(request: ChatRequest):
         chat_history = request.chat_history
         print(f"\n[API] React'tan gelen soru: {user_query}")
 
-        answer = assistant.ask(user_query, chat_history)
-        print(f"\n[API] AI'dan gelen cevap: {answer}")
-
-        return {
-            "response": answer
-        }
+        return StreamingResponse(
+            assistant.ask(user_query, chat_history),
+            media_type="text/plain",
+        )
     except Exception as e:
-        return {"error": f"[API ERROR]: Bir hata oluştu: {str(e)}"}
+        print(f"[API ERROR]: {e}")
+        return JSONResponse(
+            status_code=500,
+            content={"error": f"Bir hata oluştu: {str(e)}"}
+        )

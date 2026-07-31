@@ -99,7 +99,9 @@ class ClaudeLLM(BaseLLM):
         Returns:
             str: Natural language explanation of the retrieved financial data.
         """
+
         json_str = json.dumps(data, ensure_ascii=False, indent=2)
+
         max_chars = 4000
         if len(json_str)>max_chars:
             print(f"[WARNING] API verisi çok uzun ({len(json_str)} karakter), Claude için kırpılıyor...")
@@ -115,16 +117,17 @@ class ClaudeLLM(BaseLLM):
         Bu veriyi kullanarak kullanıcının sorusunu yanıtla."""
 
         try:
-            response = self.client.messages.create(
+            with self.client.messages.stream(
                 model=self.model_name,
                 max_tokens=2048,
                 system=system_prompt,
                 messages=[
                     {"role": "user", "content": user_prompt}
                 ]
-            )
-            return response.content[0].text
-            
+            ) as stream:
+                for text in stream.text_stream:
+                    yield text
+                    
         except Exception as e:
             return f"Yanıt analiz edilirken bir hata oluştu: {str(e)}"
 

@@ -67,10 +67,9 @@ class FinancialAssistant:
         print(args)
 
         if endpoint is None:
-            return selected_apis["response"]
+            yield endpoint
+            return
 
         api_data = fetch_data(endpoint, args)
 
-        answer = self.llm.analyze_response(user_query, endpoint, api_data)
-
-        return answer
+        yield from self.llm.analyze_response(user_query, endpoint, api_data)
