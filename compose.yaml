@@ -1,0 +1,12 @@
+services:
+  server:
+    build:
+      context: .
+    ports:
+      - 8000:8000
+    environment:
+      - HF_HOME=/tmp/huggingface
+    env_file:
+      - .env
+    volumes:
+    - ./data:/app/data
