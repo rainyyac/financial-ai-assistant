@@ -61,13 +61,18 @@ class FinancialAssistant:
 
         selected_apis = self.llm.select_api(user_query, top_4_apis)
 
-        endpoint = selected_apis["endpoint"]
-        print(endpoint)
-        args = selected_apis["parameters"]
-        print(args)
+        endpoint = selected_apis.get("endpoint")
+        args = selected_apis.get("parameters", {})
 
-        if endpoint is None:
-            yield endpoint
+        if not endpoint or endpoint == "null":
+            print("Endpoint bulunamadı...")
+            
+            fallback_message = (
+                "Sorguladığınız konuyla ilgili doğrudan çekilebilecek bir finansal veri kaynağı (API) bulunamadı. "
+                "Lütfen sorgunuzu hisse kodu (örn: THYAO), haber, bilanço veya belirli bir gösterge belirterek detaylandırın."
+            )
+            
+            yield fallback_message
             return
 
         api_data = fetch_data(endpoint, args)

@@ -25,6 +25,7 @@ class ClaudeLLM(BaseLLM):
         """
         self.client = anthropic.Anthropic()
         self.model_name = "claude-sonnet-4-6"
+        self.default_language = os.getenv("DEFAULT_LANGUAGE", "tr")
         self.today = datetime.now()
         self.yesterday = self.today - timedelta(days=1)
 
@@ -57,16 +58,24 @@ class ClaudeLLM(BaseLLM):
         print(*scores, sep=", ")
         print(top_k_apis)
 
-        system_prompt = """Sen bir finansal API yönlendiricisisin. 
-        Kullanıcının sorusuna en uygun API endpoint'ini seç ve SADECE geçerli bir JSON döndür.
-        ÖNEMLİ: Yanıtını ```json ve ``` etiketleri arasına ALMA. Sadece saf JSON metni döndür.
-        Format: {"endpoint": "Secilen/Endpoint", "parameters": {"param1": "value1"}}
-        Eğer uygun endpoint yoksa endpoint değerini null yap."""
+        system_prompt = f"""You are a financial API routing assistant. 
+        Select the most appropriate API endpoint for the user's query and return ONLY a valid JSON.
 
-        system_prompt += f"ÖNEMLİ BİLGİ: Bugünün tarihi: {self.today_str}, dünün tarihi: {self.yesterday_str}"
+        CRITICAL JSON RULE: 
+        DO NOT wrap your response in ```json and ``` tags. Return pure JSON text only.
+        Format: {{"endpoint": "Selected/Endpoint", "parameters": {{"param1": "value1"}}}}
+        If there is no suitable endpoint, set the endpoint value to null.
 
-        user_prompt = f"Kullanıcı Sorusu: {user_query}\n\nMevcut Endpointler:\n{top_k_apis}"
-    
+        LANGUAGE & TONE RULE:
+        1. Always detect the language of the user's input query. If your task requires generating text for parameters, use the EXACT same language (e.g., if the user asks in English, use English; if in Turkish, use Turkish).
+        2. If the query language is ambiguous, fall back to the default system language: {self.default_language}.
+        3. Note: The strict JSON rule ALWAYS applies, regardless of the language detected.
+
+        IMPORTANT CONTEXT:
+        Today's date: {self.today_str}
+        Yesterday's date: {self.yesterday_str}"""
+
+        user_prompt = f"User Query: {user_query}\n\nAvailable Endpoints:\n{top_k_apis}"
         response = self.client.messages.create(
             model=self.model_name,
             max_tokens=1024,
@@ -107,14 +116,20 @@ class ClaudeLLM(BaseLLM):
             print(f"[WARNING] API verisi çok uzun ({len(json_str)} karakter), Claude için kırpılıyor...")
             json_str = json_str[:max_chars] + "\n\n... [VERİ ÇOK UZUN OLDUĞU İÇİN BURADA KESİLDİ] ..."
 
-        system_prompt = "Sen uzman bir finansal asistansın. API'den gelen veriyi analiz et ve kullanıcıya sade, profesyonel bir Türkçe ile açıkla."
-        
-        user_prompt = f"""Kullanıcı şu soruyu sordu: {user_query}
-        Kullanılan Endpoint: {endpoint}
-        API'den gelen yanıt:
+        system_prompt = f"""You are an expert financial assistant. 
+        Analyze the provided API data and explain it to the user in a clear, professional, and easy-to-understand manner.
+
+        LANGUAGE & TONE RULE:
+        1. Always detect the language of the user's query and respond in the EXACT same language (e.g., if the user asked in English, answer in English; if in Turkish, answer in Turkish; if in German, answer in German).
+        2. If the query language is ambiguous, fall back to the default system language: {self.default_language}.
+        3. Maintain a professional, objective, and helpful financial tone. Do not make financial recommendations or investment advice."""
+
+        user_prompt = f"""User Query: {user_query}
+        Used Endpoint: {endpoint}
+        API Response:
         {json_str}
 
-        Bu veriyi kullanarak kullanıcının sorusunu yanıtla."""
+        Based on the provided API data, answer the user's query."""
 
         try:
             with self.client.messages.stream(

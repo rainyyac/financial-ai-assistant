@@ -22,6 +22,7 @@ class GeminiLLM(BaseLLM):
         Initializes the Gemini client using the API key from the environment.
         """
         self.client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+        self.default_language = os.getenv("DEFAULT_LANGUAGE")
 
     def select_api(self, user_query, top_k_apis):
         """
@@ -44,17 +45,26 @@ class GeminiLLM(BaseLLM):
         print(f"Connected to Gemini, sending the top_k_apis {top_k_apis}")
         gemini_tools = self._format_tools_for_gemini(top_k_apis)
         
+        sys_instruct = f"""You are a senior financial assistant. Use the provided tools to answer the user's questions. Summarize the data clearly and comprehensibly.
+
+        LANGUAGE & TONE RULE:
+        1. Always detect the language of the user's input query. If your task requires generating text for parameters or responses, use the EXACT same language.
+        2. If the query language is ambiguous, fall back to the default system language: {self.default_language}.
+        3. Maintain a professional, objective, and helpful financial tone."""
+
         self.chat = self.client.chats.create(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash",
             config=types.GenerateContentConfig(
                 tools=gemini_tools,
                 temperature=0.1,
-                system_instruction="Sen kıdemli bir finans asistanısın. Sana verilen araçları (tools) kullanarak kullanıcının sorularını yanıtla. Verileri sade ve anlaşılır bir Türkçe ile özetle."
+                system_instruction=sys_instruct
             )
         )
+        
         try:
             response = self.chat.send_message(user_query)
-        except Exception:
+        except Exception as e:
+            print(f"[ERROR] Gemini select_api error: {e}")
             return {
                 "endpoint": None,
                 "parameters": None,
@@ -95,15 +105,17 @@ class GeminiLLM(BaseLLM):
         Returns:
             str: Gemini's natural language analysis of the API response.
         """
-        print("Gemini received data, analyzing for final response...")
+        print("Gemini received data, analyzing for final response (Streaming)...")
                         
-        response = self.chat.send_message(
+        response_stream = self.chat.send_message_stream(
             types.Part.from_function_response(
-                name=endpoint,
+                name=endpoint.replace("/", "_"),
                 response={"result": api_data}
             )
         )
-        return response.text 
+        for chunk in response_stream:
+            if chunk.text:
+                yield chunk.text
 
     def generate_text(self, prompt, system_prompt):
         """
@@ -120,7 +132,7 @@ class GeminiLLM(BaseLLM):
             str: Generated text or an error message if generation fails.
         """
         try:
-            response = self.client.models.generate_content(
+            response_stream = self.client.models.generate_content_stream(
                 model="gemini-2.5-flash",
                 contents=prompt,
                 config=types.GenerateContentConfig(
@@ -128,11 +140,11 @@ class GeminiLLM(BaseLLM):
                     temperature=0.1
                 )
             )
-            return response.text
+            return "".join([chunk.text for chunk in response_stream if chunk.text])
             
         except Exception as e:
-            print(f"Gemini generate_text hatası: {e}")
-            return "Sorgu işlenirken bir hata oluştu."
+            print(f"Gemini generate_text error: {e}")
+            return "There has been a problem when generating text."
 
     def _format_tools_for_gemini(self, top_k_apis):
         """

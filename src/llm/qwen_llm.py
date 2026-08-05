@@ -1,3 +1,4 @@
+import os
 import json
 import re
 from openai import OpenAI
@@ -21,6 +22,7 @@ class QwenLLM(BaseLLM):
             base_url = "http://localhost:1234/v1",
             api_key="lm-studio"
         )
+        self.default_language = os.getenv("DEFAULT_LANGUAGE", "tr")
 
     def select_api(self, user_query, top_k_apis):
         """
@@ -40,18 +42,19 @@ class QwenLLM(BaseLLM):
             cannot be parsed or no endpoint is selected, the endpoint and
             parameters are returned as ``None``.
         """
-        selection_prompt = self._build_selection_prompt(user_query, top_k_apis)
-        selection_response = self._call_llm(selection_prompt)
-            
+        system_prompt, user_prompt = self._build_selection_prompt(user_query, top_k_apis)
+        response_generator = self._call_llm(user_prompt, system_prompt)
+        selection_response = "".join([chunk for chunk in response_generator])
+
         print(f"Connected to Qwen")
         parsed_request = self._safe_json_load(selection_response)
             
         if not parsed_request or "endpoint" not in parsed_request:
-            print("[ERROR] Qwen geçerli bir JSON formatı veya endpoint döndüremedi.")
+            print("[ERROR] Qwen couldn't find a valid enpoint.")
             return {
                 "endpoint": None,
                 "parameters": None,
-                "response": "Üzgünüm, bu isteği işleyebilmek için uygun veri kaynağını anlayamadım."
+                "response": "There hasn't been a valid endpoint found."
             }
         
         return {
@@ -75,11 +78,11 @@ class QwenLLM(BaseLLM):
         Returns:
             str: Natural language analysis of the API response.
         """
-        print("Qwen gelen verileri analiz ediyor...")
-        analysis_prompt = self._build_analysis_prompt(user_query, data)
+        print("Qwen is analyzing the data...")
+        system_prompt, user_prompt = self._build_analysis_prompt(user_query, endpoint, data)
         
-        final_response = self._call_llm(analysis_prompt)
-        return final_response
+        for chunk in self._call_llm(prompt=user_prompt, system_message=system_prompt):
+            yield chunk
 
     def generate_text(self, prompt, system_prompt):
         """
@@ -96,11 +99,12 @@ class QwenLLM(BaseLLM):
             str: Generated text or an error message if generation fails.
         """
         try:
-            return self._call_llm(prompt=prompt, system_message=system_prompt)
+            response_generator = self._call_llm(prompt=prompt, system_message=system_prompt)
+            return "".join([chunk for chunk in response_generator])
             
         except Exception as e:
-            print(f"Qwen generate_text hatası: {e}")
-            return "Sorgu işlenirken bir hata oluştu."
+            print(f"Qwen generate_text error: {e}")
+            return "There has been a problem, when generating text."
 
     def _call_llm(self, prompt, system_message="Sen kıdemli bir finans asistanısın."):
         """
@@ -122,10 +126,13 @@ class QwenLLM(BaseLLM):
         response = self.client.chat.completions.create(
             model="local-model",
             messages=messages,
-            temperature=0.1
+            temperature=0.1,
+            stream=True
         )
         
-        return response.choices[0].message.content
+        for chunk in response:
+            if chunk.choices[0].delta.content is not None:
+                yield chunk.choices[0].delta.content
 
     def _build_selection_prompt(self, user_query, top_k_apis):
         """
@@ -142,30 +149,25 @@ class QwenLLM(BaseLLM):
         for api in top_k_apis:
             raw = api["raw_json"]
             api_descriptions += f"- Endpoint: {raw.get('endpoint')}\n"
-            api_descriptions += f"  Açıklama: {raw.get('description')}\n"
-            api_descriptions += f"  Parametreler: {json.dumps(raw.get('parameters', []), ensure_ascii=False)}\n\n"
+            api_descriptions += f"  Description: {raw.get('description')}\n"
+            api_descriptions += f"  Parameters: {json.dumps(raw.get('parameters', []), ensure_ascii=False)}\n\n"
 
-        prompt = f"""Sen bir finans API uzmanısın.
+        system_prompt = f"""You are a financial API routing assistant.
+        Select the most appropriate API endpoint for the user's query and return ONLY a valid JSON.
+
+        CRITICAL JSON RULE: 
+        DO NOT wrap your response in ```json and ``` tags. Return pure JSON text only.
+        Format: {{"endpoint": "Selected/Endpoint", "parameters": {{"param1": "value1"}}}}
+        If there is no suitable endpoint, set the endpoint value to null.
+
+        LANGUAGE & TONE RULE:
+        1. Always detect the language of the user's input query. If your task requires generating text for parameters, use the EXACT same language.
+        2. If the query language is ambiguous, fall back to the default system language: {self.default_language}.
+        3. The strict JSON rule ALWAYS applies, regardless of the language detected."""
+
+        user_prompt = f"User Query: {user_query}\n\nAvailable Endpoints:\n{api_descriptions}"
         
-    Kullanıcının sorusu:
-    {user_query}
-
-    Kullanabileceğin API'ler:
-    {api_descriptions}
-
-    Görevlerin:
-    1. Kullanıcının sorusunu yanıtlamak için en uygun endpoint'i seç.
-    2. API parametrelerini kullanıcının isteğine göre doldur.
-    3. SADECE aşağıdaki formatta geçerli bir JSON döndür. Başka hiçbir açıklama, giriş veya çıkış metni yazma:
-
-    {{
-    "endpoint": "SEÇİLEN_ENDPOINT",
-    "parameters": {{
-        "parametre_adi": "değeri"
-    }}
-    }}
-    """
-        return prompt
+        return system_prompt, user_prompt
 
     def _safe_json_load(self, text):
         """
@@ -192,16 +194,16 @@ class QwenLLM(BaseLLM):
                 
             return json.loads(text.strip())
         except json.JSONDecodeError:
-            print("[WARNING] Doğrudan JSON parse edilemedi, Regex deneniyor...")
+            print("[WARNING] JSON couldn't be parsed, trying Regex...")
             match = re.search(r'\{.*\}', text, re.DOTALL)
             if match:
                 try:
                     return json.loads(match.group(0))
                 except json.JSONDecodeError as e:
-                    print(f"[ERROR] Regex sonrası JSON hatası: {e}")
+                    print(f"[ERROR] Regex parsing error: {e}")
             return None
 
-    def _build_analysis_prompt(self, user_query, api_result):
+    def _build_analysis_prompt(self, user_query, endpoint, api_result):
         """
         Builds the prompt used to analyze an API response.
 
@@ -220,12 +222,22 @@ class QwenLLM(BaseLLM):
         max_chars = 4000
         
         if len(json_str) > max_chars:
-            print(f"[WARNING] API verisi çok uzun ({len(json_str)} karakter), model için kırpılıyor...")
-            json_str = json_str[:max_chars] + "\n\n... [VERİ ÇOK UZUN OLDUĞU İÇİN BURADA KESİLDİ] ..."
+            print(f"[WARNING] API data is too long, ({len(json_str)} characters), truncating for Qwen...")
+            json_str = json_str[:max_chars] + "\n\n... [DATA TRUNCATED DUE TO LENGTH] ..."
 
-        prompt = f"""Kullanıcı şu soruyu sordu: {user_query}
-        API'den gelen yanıt:
+        system_prompt = f"""You are an expert financial assistant. 
+        Analyze the provided API data and explain it to the user in a clear, professional, and easy-to-understand manner.
+
+        LANGUAGE & TONE RULE:
+        1. Always detect the language of the user's query and respond in the EXACT same language (e.g., if the user asked in English, answer in English; if in Turkish, answer in Turkish).
+        2. If the query language is ambiguous, fall back to the default system language: {self.default_language}.
+        3. Maintain a professional, objective, and helpful financial tone. Do not make financial recommendations."""
+
+        user_prompt = f"""User Query: {user_query}
+        Used Endpoint: {endpoint}
+        API Response:
         {json_str}
 
-        Bu veriyi analiz et ve kullanıcıya sade, profesyonel, anlaşılır bir Türkçe ile anlat. Gerekirse listeler kullanarak okumayı kolaylaştır."""
-        return prompt    
+        Based on the provided API data, answer the user's query."""
+        
+        return system_prompt, user_prompt    

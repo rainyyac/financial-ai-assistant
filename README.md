@@ -16,14 +16,19 @@ The project combines **Retrieval-Augmented Generation (RAG)**, **semantic search
     - Local Qwen (LM Studio/OpenAI-compatible API)
   - No code changes required when changing providers
 
+- **Multi-Language & Tone Support**
+  - Automatically detects the user's input language and mirrors it in the response and parameter generation.
+  - Configurable fallback language via the `.env` file if the language is ambiguous.
+
 - **Semantic API Routing (RAG)**
   - Uses **Sentence Transformers (`intfloat/multilingual-e5-base`)**
   - Finds the most relevant API endpoints using cosine similarity
   - Dynamically selects the best matching financial services
 
-- **Context-Aware Conversation (Query Reformulation)**
+- **Context-Aware Conversation (Claude Only)**
   - Maintains chat history for natural, multi-turn conversations.
   - Dynamically rewrites ambiguous follow-up questions (e.g., "what about yesterday?") into explicit, standalone search queries for the Vector DB.
+  - *Note: Chat history is currently active only for Claude. Local models and Gemini are running statelessly due to context window limitations and performance overhead.*
 
 - **Modern Full Stack**
   - FastAPI backend
@@ -141,19 +146,21 @@ Create a `.env` file inside the project root.
 ```env
 # Select active LLM
 # Options:
-# CLAUDE
-# GEMINI
-# QWEN
+# claude
+# gemini
+# qwen
 
 LLM_PROVIDER=qwen
 
-# API Keys
+# System Configuration
+# Default language fallback for API text generation
+DEFAULT_LANGUAGE=tr
 
+# API Keys
 ANTHROPIC_API_KEY=your_claude_api_key
 GEMINI_API_KEY=your_gemini_api_key
 
 # IdealData API
-
 IDEAL_API_KEY=your_ideal_api_key
 ```
 
@@ -225,7 +232,7 @@ uvicorn src.server.main:app --reload
 The assistant follows the workflow below:
 
 ```text
-User Question + Chat History
+User Question + Chat History (If Claude)
       │
       ▼
 Query Reformulator (LLM)
@@ -323,11 +330,9 @@ No additional changes to the application code are required.
 
 # RAG Pipeline
 
-# RAG Pipeline
-
 The Retrieval-Augmented Generation pipeline consists of:
 
-1. User submits a financial question alongside the chat history.
+1. User submits a financial question (alongside the chat history if using Claude).
 2. **The Query Reformulator (LLM) analyzes the context and rewrites the input into a clear, standalone search query.**
 3. The newly formulated query is embedded using **multilingual-e5-base**.
 4. Cosine similarity retrieves the most relevant API documentation.
