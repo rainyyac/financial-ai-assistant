@@ -5,8 +5,9 @@ services:
     ports:
       - 8000:8000
     environment:
-      - HF_HOME=/tmp/huggingface
+      - HF_HOME=/app/data/huggingface
     env_file:
       - .env
     volumes:
     - ./data:/app/data
+    - ./src:/app/src
